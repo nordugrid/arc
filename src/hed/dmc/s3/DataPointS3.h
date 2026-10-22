@@ -69,7 +69,7 @@ private:
 
   static Logger logger;
   static S3Status request_status;
-  static char error_details[4096];
+  static std::string error_details;
 
   // Callbacks
   static S3Status
@@ -106,6 +106,8 @@ private:
 
   static int putObjectDataCallback(int bufferSize, char *buffer,
                                         void *callbackData);
+
+  static void formatErrorDetails(const S3ErrorDetails *error);
 };
 
 } // namespace Arc

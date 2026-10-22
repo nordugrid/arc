@@ -4,7 +4,6 @@
 #include <config.h>
 #endif
 
-#include <stdlib.h>
 #include <iostream>
 #include <fstream>
 #include <ctype.h>
@@ -53,7 +52,30 @@ S3Status DataPointS3::request_status = S3Status(0);
 
 unsigned long long int DataPointS3::offset = 0;
 
-char ArcDMCS3::DataPointS3::error_details[4096] = { 0 };
+std::string ArcDMCS3::DataPointS3::error_details;
+
+void DataPointS3::formatErrorDetails(const S3ErrorDetails *error) {
+  if (!error) {
+    return;
+  }
+  std::ostringstream oss;
+  if (error->message) {
+    oss << "Message: " << error->message << ";";
+  }
+  if (error->resource) {
+    oss << "Resource: " << error->resource << ";";
+  }
+  if (error->furtherDetails) {
+    oss << "Further Details: " << error->furtherDetails << ";";
+  }
+  if (error->extraDetails) {
+    oss << "Extra Details:";
+    for (int i = 0; i < error->extraDetailsCount; i++) {
+      oss << " " << error->extraDetails[i].name << ": " << error->extraDetails[i].value << ";";
+    }
+  }
+  error_details = oss.str();
+}
 
 S3Status
 DataPointS3::responsePropertiesCallback(const S3ResponseProperties *properties,
@@ -70,29 +92,7 @@ void DataPointS3::getCompleteCallback(S3Status status,
     DataBuffer *buf = (DataBuffer *)callbackData;
     buf->eof_read(true);
   } else {
-    int len = 0;
-    if (error && error->message) {
-      len += snprintf(&(error_details[len]), sizeof(error_details) - len,
-                      "Message: %s;", error->message);
-    }
-    if (error && error->resource) {
-      len += snprintf(&(error_details[len]), sizeof(error_details) - len,
-                      "Resource: %s;", error->resource);
-    }
-    if (error && error->furtherDetails) {
-      len += snprintf(&(error_details[len]), sizeof(error_details) - len,
-                      "Further Details: %s;", error->furtherDetails);
-    }
-    if (error && error->extraDetailsCount) {
-      len += snprintf(&(error_details[len]), sizeof(error_details) - len, "%s",
-                      "Extra Details:");
-      int i;
-      for (i = 0; i < error->extraDetailsCount; i++) {
-        len += snprintf(&(error_details[len]), sizeof(error_details) - len,
-                        " %s: %s;", error->extraDetails[i].name,
-                        error->extraDetails[i].value);
-      }
-    }
+    formatErrorDetails(error);
   }
 }
 
@@ -105,30 +105,7 @@ void DataPointS3::putCompleteCallback(S3Status status,
     DataBuffer *buf = (DataBuffer *)callbackData;
     buf->eof_write(true);
   } else {
-
-    int len = 0;
-    if (error && error->message) {
-      len += snprintf(&(error_details[len]), sizeof(error_details) - len,
-                      "Message: %s;", error->message);
-    }
-    if (error && error->resource) {
-      len += snprintf(&(error_details[len]), sizeof(error_details) - len,
-                      "Resource: %s;", error->resource);
-    }
-    if (error && error->furtherDetails) {
-      len += snprintf(&(error_details[len]), sizeof(error_details) - len,
-                      "Further Details: %s;", error->furtherDetails);
-    }
-    if (error && error->extraDetailsCount) {
-      len += snprintf(&(error_details[len]), sizeof(error_details) - len, "%s",
-                      "Extra Details:");
-      int i;
-      for (i = 0; i < error->extraDetailsCount; i++) {
-        len += snprintf(&(error_details[len]), sizeof(error_details) - len,
-                        " %s: %s;", error->extraDetails[i].name,
-                        error->extraDetails[i].value);
-      }
-    }
+    formatErrorDetails(error);
   }
 }
 
@@ -137,30 +114,7 @@ void DataPointS3::responseCompleteCallback(S3Status status,
                                            void *callbackData) {
 
   request_status = status;
-
-  int len = 0;
-  if (error && error->message) {
-    len += snprintf(&(error_details[len]), sizeof(error_details) - len,
-                    "Message: %s;", error->message);
-  }
-  if (error && error->resource) {
-    len += snprintf(&(error_details[len]), sizeof(error_details) - len,
-                    "Resource: %s;", error->resource);
-  }
-  if (error && error->furtherDetails) {
-    len += snprintf(&(error_details[len]), sizeof(error_details) - len,
-                    "Further Details: %s;", error->furtherDetails);
-  }
-  if (error && error->extraDetailsCount) {
-    len += snprintf(&(error_details[len]), sizeof(error_details) - len, "%s",
-                    "Extra Details:");
-    int i;
-    for (i = 0; i < error->extraDetailsCount; i++) {
-      len += snprintf(&(error_details[len]), sizeof(error_details) - len,
-                      " %s: %s;", error->extraDetails[i].name,
-                      error->extraDetails[i].value);
-    }
-  }
+  formatErrorDetails(error);
 }
 
 // get object ----------------------------------------------------------------
@@ -468,7 +422,7 @@ DataStatus DataPointS3::List(std::list<FileInfo> &files,
     return DataStatus::Success;
   }
   logger.msg(ERROR, "Failed to read object %s: %s; %s", url.Path(),
-             S3_get_status_name(request_status), error_details);
+             S3_get_status_name(request_status), error_details.c_str());
   return DataStatus(DataStatus::ListError, S3_get_status_name(request_status));
 }
 
@@ -590,7 +544,7 @@ void DataPointS3::read_file() {
 
   if (request_status != S3StatusOK) {
     logger.msg(ERROR, "Failed to read object %s: %s; %s", url.Path(),
-               S3_get_status_name(request_status), error_details);
+               S3_get_status_name(request_status), error_details.c_str());
     buffer->error_read(true);
   }
 }
@@ -667,7 +621,7 @@ void DataPointS3::write_file() {
 
   if (request_status != S3StatusOK) {
     logger.msg(ERROR, "Failed to write object %s: %s; %s", url.Path(),
-               S3_get_status_name(request_status), error_details);
+               S3_get_status_name(request_status), error_details.c_str());
 
     buffer->error_write(true);
   }
