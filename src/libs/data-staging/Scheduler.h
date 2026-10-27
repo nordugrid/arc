@@ -67,6 +67,9 @@ class Scheduler: public DTRCallback {
     /// Condition to signal end of dump thread
     Arc::SimpleCondition dump_signal;
 
+    /// Condition to signal the cache lock renewal thread to exit
+    Arc::SimpleCondition cache_lock_signal;
+
     /// Limit on number of DTRs in pre-processor
     unsigned int PreProcessorSlots;
     /// Limit on number of DTRs in delivery
@@ -209,6 +212,13 @@ class Scheduler: public DTRCallback {
 
     /// Thread method for dumping state
     static void dump_thread(void* arg);
+
+    /// Thread method for renewing the cache locks DTRs are holding.
+    /**
+     * Runs apart from the main loop, which walks every DTR many times a
+     * second and cannot take on filesystem work as well.
+     */
+    static void cache_lock_thread(void* arg);
 
     /// Static version of main_thread, used when thread is created
     static void main_thread(void* arg);

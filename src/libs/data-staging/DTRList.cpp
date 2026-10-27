@@ -2,6 +2,7 @@
 #include <config.h>
 #endif
 
+#include <arc/FileLock.h>
 #include <arc/FileUtils.h>
 #include <arc/StringConv.h>
 
@@ -230,6 +231,45 @@ namespace DataStaging {
     bool empty = DTRs.empty();
     Lock.unlock();
     return empty;
+  }
+
+  unsigned int DTRList::refresh_cache_locks() {
+
+    // Collect the cache files under the lock and renew outside it, as
+    // dumpState does: renewing in place would hold the list against the
+    // Scheduler for as long as it takes to touch every lock. Copying the
+    // name rather than reading it from the DTR afterwards also keeps this
+    // thread away from a string another thread may be assigning to.
+    std::list<std::string> cache_files;
+    Lock.lock();
+    for (std::list<DTR_ptr>::iterator it = DTRs.begin(); it != DTRs.end(); ++it) {
+      // A DTR holds the cache lock from the cache check which took it until
+      // the post-processor is done with the file: CACHEABLE while it waits
+      // for and does the transfer, CACHE_DOWNLOADED from there until the
+      // lock is released. Renewing only the first would stop renewing at
+      // the moment the file is complete, with the post-processor queue
+      // still to come. Neither state means a lock is held on its own, since
+      // CACHEABLE is also what a cacheable source starts out as; the cache
+      // file is set by the same check which takes the lock.
+      CacheState state = (*it)->get_cache_state();
+      if (state == CACHEABLE || state == CACHE_DOWNLOADED) {
+        std::string cache_file((*it)->get_cache_file());
+        if (!cache_file.empty()) {
+          cache_files.push_back(cache_file);
+        }
+      }
+    }
+    Lock.unlock();
+
+    unsigned int renewed = 0;
+    for (std::list<std::string>::const_iterator file = cache_files.begin();
+         file != cache_files.end(); ++file) {
+      Arc::FileLock lock(*file);
+      if (lock.refresh()) {
+        ++renewed;
+      }
+    }
+    return renewed;
   }
 
   unsigned int DTRList::size() {

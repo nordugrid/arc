@@ -121,6 +121,20 @@ namespace DataStaging {
       /// Returns true if there are no DTRs in the list
       bool empty();
 
+      /// Renew the cache locks held by DTRs in the list.
+      /**
+       * A DTR takes the cache lock when it checks the cache and holds it
+       * until it has finished with the file, which includes waiting its turn
+       * for a delivery slot. That wait is a function of load and is regularly
+       * longer than any sensible lock timeout, so without renewal the locks
+       * of DTRs which are simply queued are taken away from them.
+       *
+       * Called from a thread of its own rather than from the scheduler loop,
+       * and takes the list lock only to collect the file names.
+       * @return Number of locks renewed
+       */
+      unsigned int refresh_cache_locks();
+
       /// Get the list of all job IDs
       std::list<std::string> all_jobs();
 

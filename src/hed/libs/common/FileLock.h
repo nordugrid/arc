@@ -92,6 +92,22 @@ namespace Arc {
      */
     int check(bool log_error = true);
 
+    /// Renew a lock this process holds, so that it is not seen as timed out.
+    /**
+     * A lock file's timestamp is set when it is created and says nothing
+     * about the holder still being there, so a lock held longer than the
+     * timeout is taken away from a holder which is doing nothing wrong. A
+     * holder which expects to keep a lock for a long time should renew it at
+     * an interval well inside the timeout, which makes the timestamp mean
+     * the holder was alive rather than that it started recently.
+     *
+     * Does nothing unless the lock is still held by this process, so it
+     * cannot be used to renew a lock which has since been taken by somebody
+     * else.
+     * @return True if the lock was renewed
+     */
+    bool refresh();
+
     /// Get the lock suffix used
     static std::string getLockSuffix();
 

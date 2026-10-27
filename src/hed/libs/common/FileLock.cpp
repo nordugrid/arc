@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 
 #include <arc/FileUtils.h>
 #include <arc/StringConv.h>
@@ -208,6 +209,29 @@ namespace Arc {
     // delete the lock
     if (remove(lock_file.c_str()) != 0 && errno != ENOENT) {
       logger.msg(ERROR, "Failed to unlock file with lock %s: %s", lock_file, StrError(errno));
+      return false;
+    }
+    return true;
+  }
+
+  bool FileLock::refresh() {
+
+    // Only renew a lock which is still ours. check() reports somebody else's
+    // lock, or none at all, and in either case there is nothing here to
+    // renew: touching it anyway would prolong a lock this process does not
+    // hold. Errors are reported at INFO since losing a lock is something the
+    // caller deals with, not something wrong with this call.
+    if (check(false) != 0) {
+      return false;
+    }
+
+    // Let the filesystem set the time rather than passing one. The holder and
+    // whoever later decides the lock has timed out are often different hosts,
+    // and their clocks need not agree.
+    if (utimes(lock_file.c_str(), NULL) != 0) {
+      if (errno != ENOENT) {
+        logger.msg(WARNING, "Failed to renew lock %s: %s", lock_file, StrError(errno));
+      }
       return false;
     }
     return true;

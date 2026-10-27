@@ -5,6 +5,8 @@
 #include <unistd.h>
 #include <math.h>
 
+#include <chrono>
+
 #include <set>
 
 #include <arc/FileUtils.h>
@@ -1387,6 +1389,30 @@ namespace DataStaging {
     }
   }
 
+  /// Seconds between renewals of the cache locks DTRs are holding.
+  /** Must stay well inside FileCache::CACHE_LOCK_TIMEOUT: at this interval a
+   * lock survives a missed round, so the timeout can mean the holder has gone
+   * rather than that the delivery queue was deep. */
+  static const int cache_lock_refresh_interval = 300;
+
+  void Scheduler::cache_lock_thread(void* arg) {
+    Scheduler* sched = (Scheduler*)arg;
+    while (sched->scheduler_state == RUNNING) {
+      std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+      unsigned int renewed = sched->DtrList.refresh_cache_locks();
+      long ms = (long)std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() - start).count();
+      // Reported every round so that the cost of the pass, which grows with
+      // the number of DTRs holding cache locks, can be seen against the
+      // interval it has to fit inside
+      sched->log_to_root_logger(Arc::INFO, "Renewed "+Arc::tostring(renewed)+
+                                " cache locks in "+Arc::tostring(ms)+"ms");
+      if (sched->cache_lock_signal.wait(cache_lock_refresh_interval*1000)) { // notified by signal()
+        break;
+      }
+    }
+  }
+
   bool Scheduler::stop() {
     state_lock.lock();
     if(scheduler_state != RUNNING) {
@@ -1435,6 +1461,11 @@ namespace DataStaging {
     if (!Arc::CreateThreadFunction(&dump_thread, this))
       logger.msg(Arc::ERROR, "Failed to create DTR dump thread");
 
+    // Start thread renewing the cache locks held by DTRs
+    if (!Arc::CreateThreadFunction(&cache_lock_thread, this)) {
+      logger.msg(Arc::ERROR, "Failed to create cache lock renewal thread");
+    }
+
     // Disconnect from root logger so that messages are logged to per-DTR Logger
     Arc::Logger::getRootLogger().setThreadContext();
     root_destinations = Arc::Logger::getRootLogger().getDestinations();
@@ -1465,6 +1496,8 @@ namespace DataStaging {
     }
     // make sure final state is dumped before exit
     dump_signal.signal();
+    // nothing is left holding a cache lock on this host, so stop renewing
+    cache_lock_signal.signal();
     if (!dumplocation.empty()) DtrList.dumpState(dumplocation);
 
     log_to_root_logger(Arc::INFO, "Scheduler loop exited");
