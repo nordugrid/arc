@@ -24,14 +24,18 @@ namespace DataStaging {
       /// Lock to protect list during modification
       Arc::SimpleCondition Lock;
 
-      /// Internal set of sources that are currently being cached.
+      /// Internal map of cacheable sources to the DTR responsible for each.
       /**
-       * The source is mapped to the highest priority among all the DTRs with
-       * that source.
+       * The owner is the single DTR allowed to touch the cache for that
+       * source: either the one holding the cache lock and downloading, or,
+       * when the lock is held elsewhere (another process or another host),
+       * the one probing for it on everybody else's behalf. Holding the DTR
+       * rather than a copy of its priority means the owner's priority is
+       * always read live, and that only the owner can release the entry.
        */
-      std::map<std::string, int> CachingSources;
+      std::map<std::string, DTR_ptr> CachingSources;
 
-      /// Lock to protect caching sources set during modification
+      /// Lock to protect caching sources map during modification
       Arc::SimpleCondition CachingLock;
 
     public:
@@ -109,14 +113,41 @@ namespace DataStaging {
        */
       void check_priority_changes(const std::string& filename);
 
-      /// Update the caching set, add a DTR (only if it is CACHEABLE).
-      void caching_started(DTR_ptr request);
+      /// Whether another DTR has taken responsibility for this source.
+      /**
+       * True means the source is already being handled and the caller should
+       * wait rather than check the cache itself. The owner's priority is
+       * raised to the caller's if the caller's is higher, since the owner is
+       * the DTR which will do the download and everything waiting is held up
+       * until it does.
+       *
+       * This only reports, it never takes ownership - a DTR must be free to
+       * check the cache without first claiming the source, otherwise DTRs
+       * whose file is simply present would queue up behind each other to be
+       * told so one at a time.
+       * @param request DTR asking whether it may check the cache
+       */
+      bool cache_source_owned_by_other(DTR_ptr request);
 
-      /// Update the caching set, removing a DTR.
-      void caching_finished(DTR_ptr request);
+      /// Take responsibility for a cacheable source.
+      /**
+       * Called once the caller's own cache check has shown that the source
+       * needs handling - either it holds the cache lock and will download, or
+       * it found the lock held elsewhere and will retry on everyone's behalf.
+       * A source whose file was simply present never gets claimed. Does
+       * nothing if another DTR already owns the source.
+       * @param request DTR taking on the source
+       */
+      void claim_cache_source(DTR_ptr request);
 
-      /// Returns true if the DTR's source is currently in the caching set.
-      bool is_being_cached(DTR_ptr DTRToCheck);
+      /// Give up responsibility for a source.
+      /**
+       * Does nothing unless the DTR is the current owner, so a DTR reaching
+       * the end of its own workflow cannot release an entry belonging to
+       * another DTR which is still using the cache for the same source.
+       * @param request DTR giving up the source
+       */
+      void release_cache_source(DTR_ptr request);
 
       /// Returns true if there are no DTRs in the list
       bool empty();

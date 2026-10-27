@@ -190,39 +190,70 @@ namespace DataStaging {
     Lock.unlock();
   }
 
-  void DTRList::caching_started(DTR_ptr request) {
-    CachingLock.lock();
-    CachingSources[request->get_source_str()] = request->get_priority();
-    CachingLock.unlock();
-  }
-
-  void DTRList::caching_finished(DTR_ptr request) {
-    CachingLock.lock();
-    CachingSources.erase(request->get_source_str());
-    CachingLock.unlock();
-  }
-
-  bool DTRList::is_being_cached(DTR_ptr DTRToCheck) {
+  bool DTRList::cache_source_owned_by_other(DTR_ptr request) {
 
     CachingLock.lock();
-    std::map<std::string, int>::iterator i = CachingSources.find(DTRToCheck->get_source_str());
-    bool caching = (i != CachingSources.end());
-    // If already caching, find the DTR and increase its priority if necessary
-    if (caching && i->second < DTRToCheck->get_priority()) {
-      Lock.lock();
-      for(std::list<DTR_ptr>::iterator it = DTRs.begin();it != DTRs.end(); ++it) {
-        if ((*it)->get_source_str() == DTRToCheck->get_source_str() &&
-            ((*it)->get_status() != DTRStatus::CACHE_WAIT && (*it)->get_status() != DTRStatus::CHECK_CACHE)) {
-          (*it)->get_logger()->msg(Arc::INFO, "Boosting priority from %i to %i due to incoming higher priority DTR",
-                                   (*it)->get_priority(), DTRToCheck->get_priority());
-          (*it)->set_priority(DTRToCheck->get_priority());
-          CachingSources[DTRToCheck->get_source_str()] = DTRToCheck->get_priority();
-        }
-      }
-      Lock.unlock();
+    std::map<std::string, DTR_ptr>::iterator i = CachingSources.find(request->get_source_str());
+    // Compare the DTRs themselves rather than their ids: a DTR which failed
+    // to construct has no id, and comparing ids would make every such DTR
+    // look like the owner.
+    if (i == CachingSources.end() || i->second == request) {
+      CachingLock.unlock();
+      return false;
+    }
+
+    // Someone else has it. Raise the owner's priority if this DTR's is higher,
+    // since the owner is the one which will do the download and everything
+    // waiting here is held up until it does. Only ever raise - the owner may
+    // already be above this DTR, either from its own share or from a previous
+    // boost by another waiter.
+    DTR_ptr owner = i->second;
+    if (owner->get_priority() < request->get_priority()) {
+      owner->get_logger()->msg(Arc::INFO, "Boosting priority from %i to %i due to incoming higher priority DTR",
+                               owner->get_priority(), request->get_priority());
+      owner->set_priority(request->get_priority());
     }
     CachingLock.unlock();
-    return caching;
+    return true;
+  }
+
+  void DTRList::claim_cache_source(DTR_ptr request) {
+    CachingLock.lock();
+    std::map<std::string, DTR_ptr>::iterator i = CachingSources.find(request->get_source_str());
+    if (i == CachingSources.end()) {
+      CachingSources[request->get_source_str()] = request;
+    }
+    else if (i->second != request && request->get_cache_state() == CACHEABLE) {
+      // CACHEABLE here means the caller's cache check took the cache lock:
+      // the other caller only ever claims after a check found the cache
+      // locked, which leaves CACHE_LOCKED set instead.
+      // Holding the cache lock takes precedence over retrying for it. When
+      // several DTRs check the cache at once only one of them can take the
+      // lock, but a DTR which could not is back from the pre-processor a
+      // moment earlier and so takes the source on first. Hand it over to the
+      // DTR which is going to do the download: otherwise the others would be
+      // held until a DTR which is merely watching noticed the download had
+      // finished, and the priority they raise would go to a DTR which is not
+      // waiting for a transfer slot. Only one DTR can hold the cache lock, so
+      // there is never a question of which one this is.
+      i->second = request;
+    }
+    // Otherwise leave the owner be: this DTR only found the cache locked, and
+    // something else is already handling the source.
+    CachingLock.unlock();
+  }
+
+  void DTRList::release_cache_source(DTR_ptr request) {
+    CachingLock.lock();
+    std::map<std::string, DTR_ptr>::iterator i = CachingSources.find(request->get_source_str());
+    // Ignore DTRs which are not the owner. Many DTRs can share a source and
+    // they all pass through the end of the workflow, but only the owner's
+    // entry may be torn down, otherwise waiters would be released while the
+    // owner is still downloading.
+    if (i != CachingSources.end() && i->second == request) {
+      CachingSources.erase(i);
+    }
+    CachingLock.unlock();
   }
 
   bool DTRList::empty() {

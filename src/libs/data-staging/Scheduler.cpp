@@ -267,7 +267,7 @@ namespace DataStaging {
       // take a long time to download a big file or there is a long delivery queue
       request->set_timeout(86400);
       request->get_logger()->msg(Arc::VERBOSE, "File is cacheable, will check cache");
-      if (DtrList.is_being_cached(request)) {
+      if (DtrList.cache_source_owned_by_other(request)) {
         Arc::Period cache_wait_period(10);
         request->get_logger()->msg(Arc::VERBOSE, "File is currently being cached, will wait %is", cache_wait_period.GetPeriod());
         request->set_process_time(cache_wait_period);
@@ -290,14 +290,19 @@ namespace DataStaging {
                                 "Timed out while waiting for cache for " + request->get_source()->str());
       request->get_logger()->msg(Arc::ERROR, "Timed out while waiting for cache lock");
       request->set_status(DTRStatus::CACHE_PROCESSED);
-    } else if (DtrList.is_being_cached(request)) {
-      // If the source is already being cached the priority of that DTR
-      // will be raised by is_being_cached() if this DTR's priority is higher
+    } else if (DtrList.cache_source_owned_by_other(request)) {
+      // Another DTR is handling this source. Its priority will have been
+      // raised by cache_source_owned_by_other() if this DTR's is higher.
       Arc::Period cache_wait_period(10);
       request->get_logger()->msg(Arc::VERBOSE, "File is currently being cached, will wait %is", cache_wait_period.GetPeriod());
       request->set_process_time(cache_wait_period);
     } else {
-      // Try to check cache again
+      // Nobody is handling the source, so just check the cache. Whether this
+      // DTR takes the source on is decided by what that check finds, not by
+      // what its previous check found: a lock which has since been released
+      // leaves the file simply present, and any number of DTRs can link a
+      // cached file at once. Taking the source on here would make them queue
+      // up behind each other to be told so.
       request->get_logger()->msg(Arc::VERBOSE, "Checking cache again");
       request->set_status(DTRStatus::CHECK_CACHE);
     }
@@ -313,7 +318,23 @@ namespace DataStaging {
     request->set_timeout(3600);
 
     request->reset_error_status();
-    if (request->get_cache_state() == CACHEABLE) DtrList.caching_started(request);
+
+    // The cache check is done. DTRCheckCache overwrites the cache state with
+    // its outcome and only sets CACHEABLE where it took the cache lock, so
+    // here that means this DTR is the one about to download - not merely that
+    // the source could be cached, which is what every cacheable DTR starts as.
+    // It takes the source on until it has finished with the cache, so that the
+    // DTRs sharing the source wait quietly instead of contending for a lock it
+    // will hold for the whole of its download. Anything else gives the source
+    // back: a cache hit takes no lock and any number of DTRs can link the same
+    // cached file at once, so they must not be made to queue behind each other.
+    // A DTR which found the cache locked does not reach this state, it goes
+    // from the pre-processor straight back to CACHE_WAIT.
+    if (request->get_cache_state() == CACHEABLE) {
+      DtrList.claim_cache_source(request);
+    } else {
+      DtrList.release_cache_source(request);
+    }
 
     if(request->get_cache_state() == CACHE_ALREADY_PRESENT){
       // File is on place already. After the post-processor
@@ -574,8 +595,11 @@ namespace DataStaging {
     // Final stage within scheduler. Retries are initiated from here if necessary,
     // otherwise report success or failure to generator
 
-    // First remove from caching list
-    DtrList.caching_finished(request);
+    // First give up the source if this DTR owns it, so that whatever is
+    // waiting on it can take over. This runs before any path which can lead
+    // to the DTR being removed from the list, so an owner can never be
+    // destroyed while still holding a claim.
+    DtrList.release_cache_source(request);
 
     if (request->cancel_requested()) {
       // Cancellation steps finished
@@ -1312,6 +1336,16 @@ namespace DataStaging {
     }
 
     if (request->get_status() != DTRStatus::NEW) {
+      // A DTR which has just found the cache locked takes the source on here,
+      // as soon as it gets back from the pre-processor, rather than when its
+      // wait expires. Claiming on this result and nowhere else means a DTR
+      // never holds the source across a cache check which might turn out to
+      // be an ordinary cache hit, and DTRs arriving in the meantime are held
+      // back instead of each making the same discovery for themselves.
+      if (request->get_status() == DTRStatus::CACHE_WAIT &&
+          request->get_cache_state() == CACHE_LOCKED) {
+        DtrList.claim_cache_source(request);
+      }
       add_event(request);
       return;
     }
