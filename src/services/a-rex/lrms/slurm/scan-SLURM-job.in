@@ -464,6 +464,31 @@ for localid in ${localids[@]}; do
             fi
 
             jobstatus="$exitcode Job missing from SLURM, exitcode recovered from session directory"
+            # The job may only have aged out of squeue (MinJobAge) before this
+            # scan got to it - ask accounting before giving up on the exit code.
+            if [ -z "$exitcode" ] && [ "$use_sacct" ]; then
+                sacct_record=$("$sacct" -j $localid -X -o ExitCode,State -P -n | head -n 1)
+                sacct_code=${sacct_record%%|*}
+                sacct_state=${sacct_record#*|}
+                exitcode1=${sacct_code%%:*}
+                exitcode2=${sacct_code#*:}
+                if [ -n "$sacct_record" ] && [ "$exitcode1" -eq "$exitcode1" ] 2>/dev/null && [ "$exitcode2" -eq "$exitcode2" ] 2>/dev/null; then
+                    # Only COMPLETED counts as success; TIMEOUT, NODE_FAIL etc. can
+                    # report 0:0 and must not be turned into exit code 0.
+                    if [ "$exitcode2" -ne 0 ]; then
+                        exitcode=$(( $exitcode2 + 256 ))
+                    elif [ "$exitcode1" -ne 0 ]; then
+                        exitcode=$exitcode1
+                    elif [ "$sacct_state" = "COMPLETED" ]; then
+                        exitcode=0
+                    elif [[ $sacct_state == CANCELLED* ]]; then
+                        exitcode=15
+                    else
+                        exitcode=-1
+                    fi
+                    jobstatus="$exitcode Job missing from SLURM, exitcode recovered from SLURM accounting ($sacct_state)"
+                fi
+            fi
             if [ -z $exitcode ];then
                 exitcode="-1"
                 jobstatus="$exitcode Job missing from SLURM"
