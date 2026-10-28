@@ -683,6 +683,15 @@ namespace DataStaging {
           cache.Stop(canonic_url);
         }
       }
+      else if (request->get_cache_state() == CACHE_DOWNLOADED && request->cancel_requested()) {
+        // Cancelled after the download completed: the cached file is good,
+        // so release the lock but keep the file. Record the DN as when
+        // linking, otherwise sources without a modification time make the
+        // file look outdated to this DN and it is downloaded again.
+        cache.AddDN(canonic_url, request->get_credential_info().getDN(),
+                    request->get_credential_info().getExpiryTime());
+        cache.Stop(canonic_url);
+      }
       request->set_status(DTRStatus::CACHE_PROCESSED);
       DTR::push(request, SCHEDULER);
       return;
