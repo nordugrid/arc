@@ -1,8 +1,10 @@
 #ifndef DATA_DELIVERY_H_
 #define DATA_DELIVERY_H_
 
+#include <atomic>
 #include <list>
 
+#include <arc/DateTime.h>
 #include <arc/Logger.h>
 #include <arc/Thread.h>
 #include "DTR.h"
@@ -35,6 +37,18 @@ namespace DataStaging {
     /// DTRs which delivery process has in its queue
     std::list<delivery_pair_t*> dtr_list;
 
+    /// Transfers being torn down, or whose start or stop thread has not
+    /// returned yet. Entries are torn down or deleted once no thread refers
+    /// to them, and detached from this object if the loop exits while one
+    /// still does.
+    std::list<delivery_pair_t*> finishing_list;
+
+    /// Number of start slots in use. A start the loop has given up on no
+    /// longer holds one, even if its thread is still running.
+    std::atomic<unsigned int> starts_in_flight;
+    /// Maximum number of transfers that may be started at the same time
+    unsigned int max_concurrent_starts;
+
     /// Transfer limits
     TransferParameters transfer_params;
 
@@ -57,8 +71,38 @@ namespace DataStaging {
     /// Thread to stop Delivery process
     static void stop_delivery(void* arg);
 
-    /// Delete delivery_pair_t object. Starts a new thread which calls stop_delivery()
-    bool delete_delivery_pair(delivery_pair_t* dp);
+    /// Begin tearing down a transfer.
+    /**
+     * Moves dp to finishing_list and starts a thread which releases the
+     * delivery process, performs any destination cleanup and finally reports
+     * the DTR back to the Scheduler. The report happens in that thread rather
+     * than here so that it still comes after the Comm object has finished with
+     * the DTR, without the main loop having to wait for it.
+     */
+    void begin_delivery_stop(delivery_pair_t* dp);
+
+    /// Hand the DTR back to the Scheduler, at most once per transfer.
+    /**
+     * The teardown normally does this, once it has released the delivery
+     * process. The main loop does it instead when a start or a teardown
+     * overruns its deadline, since nothing else times out a DTR which is in
+     * delivery, or when no start thread could be created. Whichever gets
+     * there first, the other does nothing.
+     *
+     * Does not touch the DataDelivery, so it is still safe to call from a
+     * thread which has been detached from one that is shutting down.
+     */
+    static void report_dtr(delivery_pair_t* dp);
+
+    /// Delete entries in finishing_list whose threads have returned
+    void reap_finished(void);
+
+    /// Begin starting a transfer, without waiting for it.
+    /**
+     * \return false if no thread could be created, in which case dp has not
+     * been touched and the caller reports the failure.
+     */
+    bool begin_delivery_start(delivery_pair_t* dp);
 
     /// Static version of main_thread, used when thread is created
     static void main_thread(void* arg);
@@ -97,6 +141,15 @@ namespace DataStaging {
 
     /// Set transfer limits.
     void SetTransferParameters(const TransferParameters& params);
+
+    /// Set how many transfers may be in the process of starting at once.
+    /**
+     * Starting a transfer on a remote delivery service costs a connection, a
+     * TLS handshake and a request, so starts are performed in parallel rather
+     * than one after another. Beyond this many concurrent starts the remaining
+     * transfers wait for the next pass of the loop.
+     */
+    void SetStartConcurrency(unsigned int starts);
 
   };   
   

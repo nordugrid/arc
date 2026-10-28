@@ -199,6 +199,7 @@ DTRGenerator::DTRGenerator(const GMConfig& config, JobsList& jobs) :
   DataStaging::TransferSharesConf share_conf(staging_conf.share_type,
                                              staging_conf.defined_shares);
   scheduler->SetTransferSharesConf(share_conf);
+  scheduler->SetDeliveryStartConcurrency(staging_conf.max_start);
 
   // Transfer limits
   DataStaging::TransferParameters transfer_limits;

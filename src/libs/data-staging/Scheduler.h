@@ -264,6 +264,13 @@ class Scheduler: public DTRCallback {
     /// Set transfer limits
     void SetTransferParameters(const TransferParameters& params);
 
+    /// Set how many transfers Delivery may start at the same time.
+    /**
+     * Starting a transfer on a remote delivery service costs a round trip, so
+     * starts are made in parallel. This caps how many are in flight at once.
+     */
+    void SetDeliveryStartConcurrency(unsigned int starts);
+
     /// Set the list of delivery services. DTR::LOCAL_DELIVERY means local Delivery.
     void SetDeliveryServices(const std::vector<Arc::URL>& endpoints);
 
