@@ -56,6 +56,8 @@ namespace DataStaging {
        sub_share(""),
        tries_left(1),
        initial_tries(1),
+       retryable_replica_error(false),
+       retry_from_start(false),
        replication(false),
        force_registration(false),
        status(DTRStatus::NEW,"Created by the generator"),
@@ -166,6 +168,8 @@ namespace DataStaging {
     mapped_destination.clear();
     bytes_transferred = 0;
     transfer_time = 0;
+    retryable_replica_error = false;
+    retry_from_start = false;
     reset_error_status();
   }
 
