@@ -526,6 +526,12 @@ namespace DataStaging {
 
   DataDelivery::delivery_iter DataDelivery::poll_running(delivery_iter d, DataDeliveryComm* comm) {
     delivery_t* dp = *d;
+    // Read before the status, not after. The poller sets a finished status
+    // and then marks the Comm object as no longer active, so in this order a
+    // transfer seen as not active already has its final status. The other
+    // way round, one which finishes between the two reads would look like one
+    // which was lost while still running.
+    bool comm_active = *comm;
     DataDeliveryComm::Status status;
     status = comm->GetStatus();
     dp->dtr->set_bytes_transferred(status.transferred);
@@ -562,7 +568,7 @@ namespace DataStaging {
       begin_delivery_stop(dp);
       return d;
     }
-    if(!(*comm)) {
+    if(!comm_active) {
       // Error happened - either delivery process is stuck or could not start
       d = take_transfer(d);
       std::string comm_err = comm->GetError();
