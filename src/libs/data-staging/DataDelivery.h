@@ -63,11 +63,11 @@ namespace DataStaging {
     ProcessState delivery_state;
 
     /// Condition to signal end of running
-    Arc::SimpleCondition run_signal;
+    Arc::SimpleCondition data_delivery_exiting;
 
     /// Condition on which main thread waits, so it can wake up immediately
     /// when a transfer arrives, starts, finishes or is cancelled
-    Arc::SimpleCondition cond;
+    Arc::SimpleCondition state_changed;
 
     /// Thread to start new Delivery process
     static void start_delivery(void* arg);

@@ -155,7 +155,7 @@ namespace DataStaging {
 
   void DataDelivery::delivery_t::wake_parent_locked() {
     if (parent) {
-      parent->cond.signal();
+      parent->state_changed.signal();
     }
   }
 
@@ -195,10 +195,11 @@ namespace DataStaging {
 
     dtr->set_status(DTRStatus::TRANSFERRING);
     delivery_t* d = new delivery_t(this, dtr, transfer_params);
-    dtr_list_lock.lock();
-    dtr_list.push_back(d);
-    dtr_list_lock.unlock();
-    cond.signal();
+    {
+      std::lock_guard<Arc::SimpleCondition> l(dtr_list_lock);
+      dtr_list.push_back(d);
+    }
+    state_changed.signal();
     return;
   }
 
@@ -212,19 +213,20 @@ namespace DataStaging {
       request->set_status(DTRStatus::ERROR);
       return false;
     }
-    dtr_list_lock.lock();
-    for (delivery_t* dp : dtr_list) {
-      if (dp->dtr->get_id() == request->get_id()) {
-        request->get_logger()->msg(Arc::INFO, "Cancelling DTR %s with source: %s, destination: %s",
-                   request->get_id(), request->get_source()->str(), request->get_destination()->str());
-        {
-          std::unique_lock<std::mutex> pl(dp->lock);
-          dp->cancelled = true;
+    {
+      std::lock_guard<Arc::SimpleCondition> l(dtr_list_lock);
+      for (delivery_t* dp : dtr_list) {
+        if (dp->dtr->get_id() == request->get_id()) {
+          request->get_logger()->msg(Arc::INFO, "Cancelling DTR %s with source: %s, destination: %s",
+                     request->get_id(), request->get_source()->str(), request->get_destination()->str());
+          {
+            std::unique_lock<std::mutex> pl(dp->lock);
+            dp->cancelled = true;
+          }
+          dp->dtr->set_status(DTRStatus::TRANSFERRING_CANCEL);
+          state_changed.signal();
+          return true;
         }
-        dp->dtr->set_status(DTRStatus::TRANSFERRING_CANCEL);
-        dtr_list_lock.unlock();
-        cond.signal();
-        return true;
       }
     }
     // DTR is not in the active transfer list, either because it has finished
@@ -232,7 +234,6 @@ namespace DataStaging {
     // transfer which leaves the list is reported, by its teardown or, if that
     // overruns, by the main loop, so reporting it here as well would be a
     // second hand-back of the same DTR to the Scheduler.
-    dtr_list_lock.unlock();
     request->get_logger()->msg(Arc::WARNING, "DTR %s requested cancel but no active transfer",
                    request->get_id());
     return true;
@@ -241,8 +242,8 @@ namespace DataStaging {
   bool DataDelivery::stop() {
     if(delivery_state != RUNNING) return false;
     delivery_state = TO_STOP;
-    cond.signal();
-    run_signal.wait();
+    state_changed.signal();
+    data_delivery_exiting.wait();
     delivery_state = STOPPED;
     return true;
   }
@@ -532,8 +533,7 @@ namespace DataStaging {
     // way round, one which finishes between the two reads would look like one
     // which was lost while still running.
     bool comm_active = *comm;
-    DataDeliveryComm::Status status;
-    status = comm->GetStatus();
+    DataDeliveryComm::Status status = comm->GetStatus();
     dp->dtr->set_bytes_transferred(status.transferred);
 
     if((status.commstatus == DataDeliveryComm::CommExited) ||
@@ -666,7 +666,7 @@ namespace DataStaging {
       if (finishing_list.empty()) {
         break;
       }
-      cond.wait(100);
+      state_changed.wait(100);
     }
     if (!finishing_list.empty()) {
       logger.msg(Arc::WARNING, "%u delivery objects were not released before shutdown",
@@ -707,12 +707,12 @@ namespace DataStaging {
       process_transfers();
       // Go through main loop every tenth of a second or when a transfer
       // arrives, starts or finishes
-      cond.wait(100);
+      state_changed.wait(100);
     }
     stop_all_transfers();
 
     logger.msg(Arc::INFO, "Data delivery loop exited");
-    run_signal.signal();
+    data_delivery_exiting.signal();
   }
 
 } // namespace DataStaging
