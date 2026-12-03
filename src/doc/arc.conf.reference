@@ -1106,6 +1106,15 @@
 ## default: 10
 #maxprocessor=20
 
+## maxstart = number - Maximum number of transfers which may be in the process of
+## being started at the same time. Starting a transfer on a remote delivery
+## service costs a connection and a request, so these are done in parallel.
+## Raising this helps when many small files are staged to remote delivery
+## services over a high latency link. It does not affect how many transfers run
+## concurrently, which is set by maxdelivery.
+## default: 16
+#maxstart=32
+
 ## maxemergency = number - Maximum "emergency" slots which can be assigned to transfer
 ## shares when all slots up to the limits configured by the above two options
 ## are used by other shares. This ensures shares cannot be blocked by others.

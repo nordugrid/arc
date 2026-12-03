@@ -72,6 +72,12 @@ namespace DataStaging {
     delivery.SetTransferParameters(params);
   }
 
+  void Scheduler::SetDeliveryStartConcurrency(unsigned int starts) {
+    if (scheduler_state == INITIATED) {
+      delivery.SetStartConcurrency(starts);
+    }
+  }
+
   void Scheduler::SetDeliveryServices(const std::vector<Arc::URL>& endpoints) {
     if (scheduler_state == INITIATED)
       configured_delivery_services = endpoints;

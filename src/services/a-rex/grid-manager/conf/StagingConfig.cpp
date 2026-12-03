@@ -12,6 +12,7 @@ Arc::Logger StagingConfig::logger(Arc::Logger::getRootLogger(), "StagingConfig")
 
 StagingConfig::StagingConfig(const GMConfig& config):
   max_delivery(10),
+  max_start(16),
   max_processor(10),
   max_emergency(1),
   max_prepared(200),
@@ -76,6 +77,12 @@ bool StagingConfig::readStagingConf(Arc::ConfigFile& cfile) {
     if (command == "maxdelivery") {
       if (!paramToInt(Arc::ConfigIni::NextArg(rest), max_delivery)) {
         logger.msg(Arc::ERROR, "Bad number in maxdelivery");
+        return false;
+      }
+    }
+    else if (command == "maxstart") {
+      if (!paramToInt(Arc::ConfigIni::NextArg(rest), max_start) || max_start <= 0) {
+        logger.msg(Arc::ERROR, "Bad number in maxstart");
         return false;
       }
     }
