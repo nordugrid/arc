@@ -49,6 +49,8 @@ public:
 private:
   /// Max transfers in delivery
   int max_delivery;
+  /// Maximum number of transfers that may be started at the same time
+  int max_start;
   /// Max number of pre- and post-processor slots per state
   int max_processor;
   /// Max number of emergency slots
