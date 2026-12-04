@@ -288,6 +288,15 @@ namespace DataStaging {
     /// Initial number of attempts
     unsigned int initial_tries;
 
+    /// True if a replica already given up on in this attempt failed with an
+    /// error which could be retried
+    bool retryable_replica_error;
+
+    /// True if the replicas ran out after one of them failed with an error
+    /// which could be retried, so the DTR is worth another attempt even if
+    /// the last error cannot be retried
+    bool retry_from_start;
+
     /// A flag to say whether the DTR is replicating inside the same LFN of an index service
     bool replication;
 
@@ -527,6 +536,17 @@ namespace DataStaging {
     unsigned int get_initial_tries() const { return initial_tries; }
     /// Decrease attempt number
     void decrease_tries_left();
+
+    /// Record that a replica given up on in this attempt failed with an error
+    /// which could be retried. Cleared by reset().
+    void set_retryable_replica_error() { retryable_replica_error = true; };
+    /// Whether a replica given up on in this attempt could have been retried
+    bool get_retryable_replica_error() const { return retryable_replica_error; };
+    /// Record that the replicas ran out after one of them failed with an
+    /// error which could be retried. Cleared by reset().
+    void set_retry_from_start() { retry_from_start = true; };
+    /// Whether the DTR should be tried again whatever its last error
+    bool get_retry_from_start() const { return retry_from_start; };
 
     /// Set the status. Protected by lock.
     void set_status(DTRStatus stat);
