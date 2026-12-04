@@ -128,6 +128,13 @@ namespace DataStaging {
     return dtr1->get_priority() > dtr2->get_priority();
   }
 
+  /// Errors after which the same transfer may succeed if attempted again
+  static bool retryable_error(DTRErrorStatus::DTRErrorStatusType error) {
+    return (error == DTRErrorStatus::TEMPORARY_REMOTE_ERROR ||
+            error == DTRErrorStatus::TRANSFER_SPEED_ERROR ||
+            error == DTRErrorStatus::INTERNAL_PROCESS_ERROR);
+  }
+
   void Scheduler::next_replica(DTR_ptr request) {
     if (!request->error()) { // bad logic
       request->set_error_status(DTRErrorStatus::INTERNAL_LOGIC_ERROR,
@@ -169,6 +176,11 @@ namespace DataStaging {
 
     if (replica_exists) {
       // Use next replica
+      // Remember if this one could have been retried, since its error is
+      // cleared now
+      if (retryable_error(request->get_error_status().GetErrorStatus())) {
+        request->set_retryable_replica_error();
+      }
       // Clear the error flag to resume normal workflow
       request->reset_error_status();
       request->get_logger()->msg(Arc::INFO, "Using next %s replica", source_error ? istring("source") : istring("destination"));
@@ -179,6 +191,15 @@ namespace DataStaging {
     else {
       // No replicas - move to appropriate state for the post-processor to do cleanup
       request->get_logger()->msg(Arc::ERROR, "No more %s replicas", source_error ? istring("source") : istring("destination"));
+      // The decision to retry only sees this last error, so if it cannot be
+      // retried but an earlier replica's could, record that the whole list
+      // is worth another attempt. Not for a destination error, which every
+      // source replica would run into again.
+      if (source_error && request->get_retryable_replica_error() &&
+          !retryable_error(request->get_error_status().GetErrorStatus())) {
+        request->get_logger()->msg(Arc::INFO, "An earlier replica failed with an error which can be retried");
+        request->set_retry_from_start();
+      }
       if (request->get_destination()->IsIndex()) {
         request->get_logger()->msg(Arc::VERBOSE, "Will clean up pre-registered destination");
         request->set_status(DTRStatus::REGISTER_REPLICA);
@@ -618,9 +639,8 @@ namespace DataStaging {
         request->decrease_tries_left();
         // Here we decide to retry based on whether the error is
         // temporary or not and the configured retry strategy
-        if (request->get_error_status().GetErrorStatus() == DTRErrorStatus::TEMPORARY_REMOTE_ERROR ||
-            request->get_error_status().GetErrorStatus() == DTRErrorStatus::TRANSFER_SPEED_ERROR ||
-            request->get_error_status().GetErrorStatus() == DTRErrorStatus::INTERNAL_PROCESS_ERROR) {
+        if (retryable_error(request->get_error_status().GetErrorStatus()) ||
+            request->get_retry_from_start()) {
           if (request->get_tries_left() > 0) {
             // Check if credentials are ok
             if (request->get_source()->RequiresCredentials() || request->get_destination()->RequiresCredentials()) {
